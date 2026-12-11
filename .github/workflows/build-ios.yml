@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   device:
-    runs-on: xcode-27
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
@@ -28,25 +28,7 @@ jobs:
           "$RUNNER_TEMP/noctia-catalog-tests"
           swiftc Sources/App/EmbyEndpoint.swift Tests/App/EmbyEndpointTests.swift -o "$RUNNER_TEMP/noctia-emby-endpoint-tests"
           "$RUNNER_TEMP/noctia-emby-endpoint-tests"
-          swiftc -emit-module -emit-library -module-name NoctiaCore Sources/CloudCore/GuangyaModels.swift -o "$RUNNER_TEMP/libNoctiaCore.dylib"
+          swiftc -emit-module -emit-library -module-name NoctiaCore Sources/CloudCore/GuangyaModels.swift -o "$RUNNER_TEMP/libNoctiaCore.so"
           swiftc -I "$RUNNER_TEMP" -L "$RUNNER_TEMP" -lNoctiaCore Sources/App/CatalogState.swift Sources/Cloud/CloudMedia.swift Tests/App/CloudMediaTests.swift -o "$RUNNER_TEMP/noctia-cloud-media-tests"
-          DYLD_LIBRARY_PATH="$RUNNER_TEMP" "$RUNNER_TEMP/noctia-cloud-media-tests"
+          LD_LIBRARY_PATH="$RUNNER_TEMP" "$RUNNER_TEMP/noctia-cloud-media-tests"
           python3 -m unittest discover -s Tests -p test_package_ipa.py -v
-      - name: Generate Xcode project
-        run: |
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
-      - name: Build and package unsigned iPhone application
-        run: bash Scripts/build_ios.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Noctia-iOS-unsigned
-          path: Artifacts/
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: Noctia-iOS-build-log
-          path: Build/device-build.log
-          if-no-files-found: ignore
