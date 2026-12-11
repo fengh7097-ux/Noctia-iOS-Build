@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   device:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
