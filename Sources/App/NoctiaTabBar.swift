@@ -42,7 +42,7 @@ struct NoctiaTabBar: View {
                 }
                 .padding(.horizontal, 28)
                 .padding(.bottom, 28)
-                .transition(.opacity)
+                .transition(.scale(scale: 0.84).combined(with: .opacity))
             } else {
                 HStack(spacing: 0) {
                     ForEach(NoctiaTab.allCases) { item in
@@ -54,7 +54,7 @@ struct NoctiaTabBar: View {
                 .modifier(DockGlass(shape: Capsule(), interactive: false))
                 .padding(.horizontal, 20)
                 .padding(.bottom, 20)
-                .transition(.opacity)
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: collapsed)

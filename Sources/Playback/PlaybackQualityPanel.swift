@@ -57,6 +57,7 @@ struct PlaybackQualityOverlay: View {
                     .padding(sidePanel ? .top : .bottom, 8)
             }
         }
+        .onAppear { session.checkOtherVersions() }
     }
 
     private var backdrop: some View {
@@ -143,10 +144,20 @@ private struct PlaybackQualityPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             sectionHeading("片源版本")
             ForEach(session.versions) { version in
-                PlaybackQualityRow(title: version.title, selected: session.selectedVersionID == version.id,
+                PlaybackQualityRow(title: version.title, selected: session.activeVersionID == version.id,
                                    enabled: session.canSwitchVersion) {
                     session.switchVersion(to: version.id)
                 }
+            }
+            if session.versionStatus == .checking {
+                ProgressView("正在查找同片版本…")
+                    .font(.caption)
+                    .tint(.white)
+                    .padding(.vertical, 5)
+            } else if session.versionStatus == .failed {
+                Button("重试查找版本", action: session.checkOtherVersions)
+                    .font(.caption)
+                    .padding(.vertical, 5)
             }
         }
     }
@@ -163,6 +174,11 @@ private struct PlaybackQualityPanel: View {
                                        enabled: session.canSwitchMode) {
                         session.switchMode(to: mode)
                     }
+                }
+                if session.currentMode == nil, session.qualityTitle != "画质" {
+                    Text("当前输出 · \(session.qualityTitle)")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.72))
                 }
             }
         }

@@ -38,9 +38,6 @@ final class FileSourcesModel: ObservableObject {
     private var downloadFlights: [String: DownloadFlight] = [:]
     private var sceneRevision = 0
 
-    private static let versionIndexKey = "Noctia.guangya.version-index"
-    private var recordedGroups: [String: [String: CloudMediaGroup]]
-
     init() {
         let key = "Noctia.guangya.device-id"
         let defaults = UserDefaults.standard
@@ -50,12 +47,6 @@ final class FileSourcesModel: ObservableObject {
         let storage = GuangyaKeychain()
         self.storage = storage
         client = GuangyaClient(deviceID: deviceID, storage: storage, transport: GuangyaTransport())
-        if let saved = defaults.data(forKey: Self.versionIndexKey),
-           let decoded = try? JSONDecoder().decode([String: [String: CloudMediaGroup]].self, from: saved) {
-            recordedGroups = decoded
-        } else {
-            recordedGroups = [:]
-        }
     }
 
     var accountName: String {
@@ -152,42 +143,41 @@ final class FileSourcesModel: ObservableObject {
         }
     }
 
-    func playback(for file: DriveFile, among siblings: [DriveFile]) -> CloudVideo {
+    func playback(for file: DriveFile, among siblings: [DriveFile], inFolder folderID: String? = nil) -> CloudVideo {
         let group = CloudMediaFilename.versionGroups(in: siblings)[file.id]
-        if let group, let accountSubject {
-            remember(group.versions.reduce(into: [:]) { $0[$1.id] = group }, owner: accountSubject)
-        }
         let original = CloudMediaVersion(id: file.id, fileName: file.name, resolution: nil)
         return playback(title: group?.title ?? CloudMediaFilename.title(for: file.name),
-                        versions: group?.versions ?? [original], selectedID: file.id, owner: accountSubject)
+                        versions: group?.versions ?? [original], selectedID: file.id, owner: accountSubject,
+                        loadOtherVersions: versionLookup(fileID: file.id, fileName: file.name,
+                                                         folderID: folderID, owner: accountSubject))
     }
 
     func playback(for item: CatalogItem) -> CloudVideo {
         let owner = item.accountID ?? accountSubject
-        let group = owner.flatMap { recordedGroups[$0]?[item.remoteID] }
-        let original = CloudMediaVersion(id: item.remoteID, fileName: item.fileName ?? item.title, resolution: nil)
-        return playback(title: group?.title ?? item.title, versions: group?.versions ?? [original],
-                        selectedID: item.remoteID, owner: owner)
+        let fileName = item.fileName ?? item.title
+        let original = CloudMediaVersion(id: item.remoteID, fileName: fileName, resolution: nil)
+        return playback(title: item.title, versions: [original], selectedID: item.remoteID, owner: owner,
+                        loadOtherVersions: versionLookup(fileID: item.remoteID, fileName: fileName,
+                                                         folderID: item.parentID, owner: owner))
     }
 
-    func catalogItem(for file: DriveFile) -> CatalogItem {
+    func catalogItem(for file: DriveFile, parentID: String) -> CatalogItem {
         CatalogItem(source: .guangya, remoteID: file.id,
                     title: file.isDirectory ? file.name : CloudMediaFilename.title(for: file.name),
                     kind: file.isDirectory ? .folder : .video,
-                    fileName: file.isDirectory ? nil : file.name, accountID: accountSubject)
+                    fileName: file.isDirectory ? nil : file.name, accountID: accountSubject, parentID: parentID)
     }
 
-    func catalogItems(from files: [DriveFile]) -> [CatalogItem] {
+    func catalogItems(from files: [DriveFile], parentID: String) -> [CatalogItem] {
         let groups = CloudMediaFilename.versionGroups(in: files)
-        if let owner = accountSubject { remember(groups, owner: owner) }
         return files.compactMap { file in
             guard file.isDirectory || file.isCloudVideo else { return nil }
             guard let group = groups[file.id], let preferred = group.versions.first else {
-                return catalogItem(for: file)
+                return catalogItem(for: file, parentID: parentID)
             }
             guard file.id == preferred.id else { return nil }
             return CatalogItem(source: .guangya, remoteID: preferred.id, title: group.title,
-                               kind: .video, fileName: preferred.fileName, accountID: accountSubject)
+                               kind: .video, fileName: preferred.fileName, accountID: accountSubject, parentID: parentID)
         }
     }
 
@@ -197,22 +187,10 @@ final class FileSourcesModel: ObservableObject {
         var visitedFolders = Set<String>()
         var seenVideos = Set<String>()
         var entries: [CatalogItem] = []
-        var groupsByFile: [String: CloudMediaGroup] = [:]
-
-        func collect(_ files: [DriveFile]) {
+        func collect(_ files: [DriveFile], parentID: String) {
             folders.append(contentsOf: files.filter(\.isDirectory).map(\.id))
             let videos = files.filter { $0.isCloudVideo && seenVideos.insert($0.id).inserted }
-            let groups = CloudMediaFilename.versionGroups(in: videos)
-            groupsByFile.merge(groups) { _, new in new }
-            for file in videos {
-                if let group = groups[file.id], let preferred = group.versions.first {
-                    guard file.id == preferred.id else { continue }
-                    entries.append(CatalogItem(source: .guangya, remoteID: preferred.id, title: group.title,
-                                               kind: .video, fileName: preferred.fileName, accountID: owner))
-                } else {
-                    entries.append(catalogItem(for: file))
-                }
-            }
+            entries.append(contentsOf: catalogItems(from: videos, parentID: parentID))
         }
 
         switch scope {
@@ -220,7 +198,7 @@ final class FileSourcesModel: ObservableObject {
             folders.append(folderID)
         case .selected(let parentID, let files):
             visitedFolders.insert(parentID)
-            collect(files)
+            collect(files, parentID: parentID)
         }
         while let folderID = folders.popLast() {
             try Task.checkCancellation()
@@ -228,11 +206,10 @@ final class FileSourcesModel: ObservableObject {
             guard visitedFolders.insert(folderID).inserted else { continue }
             let files = try await items(inFolder: folderID)
             guard accountSubject == owner else { throw CancellationError() }
-            collect(files)
+            collect(files, parentID: folderID)
         }
 
         try Task.checkCancellation()
-        remember(groupsByFile, owner: owner)
         return CloudIndexResult(entries: entries, videoCount: seenVideos.count)
     }
 
@@ -285,7 +262,8 @@ final class FileSourcesModel: ObservableObject {
         downloadFlights[file.id] = DownloadFlight(id: id, task: task)
     }
 
-    private func playback(title: String, versions: [CloudMediaVersion], selectedID: String, owner: String?) -> CloudVideo {
+    private func playback(title: String, versions: [CloudMediaVersion], selectedID: String, owner: String?,
+                          loadOtherVersions: CloudVideo.VersionLookup? = nil) -> CloudVideo {
         let versions = versions.map { version in
             PlaybackVersion(id: version.id, title: version.resolution ?? version.fileName) { [client, storage] in
                 if let owner, try storage.load()?.subject != owner {
@@ -295,14 +273,22 @@ final class FileSourcesModel: ObservableObject {
                 return (ticket.url, ticket.headers)
             }
         }
-        return CloudVideo(title: title, versions: versions, selectedVersionID: selectedID)
+        return CloudVideo(title: title, versions: versions, selectedVersionID: selectedID,
+                          loadOtherVersions: loadOtherVersions)
     }
 
-    private func remember(_ groups: [String: CloudMediaGroup], owner: String) {
-        guard !groups.isEmpty else { return }
-        recordedGroups[owner, default: [:]].merge(groups) { _, new in new }
-        if let saved = try? JSONEncoder().encode(recordedGroups) {
-            UserDefaults.standard.set(saved, forKey: Self.versionIndexKey)
+    private func versionLookup(fileID: String, fileName: String, folderID: String?,
+                               owner: String?) -> CloudVideo.VersionLookup? {
+        guard let folderID, let owner, CloudMediaFilename.hasVersionSuffix(fileName) else { return nil }
+        return { [weak self] in
+            guard let self, self.accountSubject == owner else { throw CancellationError() }
+            let complete = try await items(inFolder: folderID)
+            try Task.checkCancellation()
+            guard self.accountSubject == owner else { throw CancellationError() }
+            guard let file = complete.first(where: { $0.id == fileID && $0.isCloudVideo }) else {
+                throw ProbeError.invalid("原文件已不在此目录")
+            }
+            return playback(for: file, among: complete).versions
         }
     }
 

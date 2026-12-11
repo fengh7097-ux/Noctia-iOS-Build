@@ -28,6 +28,9 @@ jobs:
           "$RUNNER_TEMP/noctia-catalog-tests"
           swiftc Sources/App/EmbyEndpoint.swift Tests/App/EmbyEndpointTests.swift -o "$RUNNER_TEMP/noctia-emby-endpoint-tests"
           "$RUNNER_TEMP/noctia-emby-endpoint-tests"
+          swiftc -emit-module -emit-library -module-name NoctiaCore Sources/CloudCore/GuangyaModels.swift -o "$RUNNER_TEMP/libNoctiaCore.dylib"
+          swiftc -I "$RUNNER_TEMP" -L "$RUNNER_TEMP" -lNoctiaCore Sources/App/CatalogState.swift Sources/Cloud/CloudMedia.swift Tests/App/CloudMediaTests.swift -o "$RUNNER_TEMP/noctia-cloud-media-tests"
+          DYLD_LIBRARY_PATH="$RUNNER_TEMP" "$RUNNER_TEMP/noctia-cloud-media-tests"
           python3 -m unittest discover -s Tests -p test_package_ipa.py -v
       - name: Generate Xcode project
         run: |

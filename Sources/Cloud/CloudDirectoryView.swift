@@ -51,7 +51,6 @@ struct CloudDirectoryView: View {
     @State private var selection = Set<String>()
     @State private var preparedSelection: [DriveFile] = []
     @State private var selectAllRequest: UUID?
-    @State private var playbackRequest: DriveFile?
     @State private var indexRequest: IndexRequest?
     @State private var notice: Notice?
 
@@ -108,9 +107,6 @@ struct CloudDirectoryView: View {
         .task(id: selectAllRequest) {
             if let request = selectAllRequest { await selectAll(request: request) }
         }
-        .task(id: playbackRequest?.id) {
-            if let file = playbackRequest { await preparePlayback(file) }
-        }
         .task(id: indexRequest?.id) {
             if let request = indexRequest { await index(request) }
         }
@@ -119,7 +115,6 @@ struct CloudDirectoryView: View {
             selection.removeAll()
             preparedSelection.removeAll()
             selectAllRequest = nil
-            playbackRequest = nil
             indexRequest = nil
         }
         .alert(item: $notice) { notice in
@@ -195,7 +190,7 @@ struct CloudDirectoryView: View {
             CloudRoundGlyph(symbol: "ellipsis")
         }
         .menuOrder(.fixed)
-        .disabled(indexRequest != nil || playbackRequest != nil)
+        .disabled(indexRequest != nil)
         .accessibilityLabel("目录操作")
     }
 
@@ -251,8 +246,6 @@ struct CloudDirectoryView: View {
     private var pageControls: some View {
         if selectAllRequest != nil {
             ProgressView("正在读取全部条目…")
-        } else if playbackRequest != nil {
-            ProgressView("正在检查同片版本…")
         } else if isLoadingPage {
             ProgressView("正在读取目录…")
         } else if let pageFailure {
@@ -420,7 +413,7 @@ struct CloudDirectoryView: View {
                 }
                 .disabled(indexRequest != nil)
 
-                let favorite = model.catalogItem(for: file)
+                let favorite = model.catalogItem(for: file, parentID: folder.id)
                 let isFavorite = catalog.isFavorite(favorite)
                 Button(isFavorite ? "从收藏文件夹移除" : "添加到收藏文件夹",
                        systemImage: isFavorite ? "heart.slash" : "heart") {
@@ -457,12 +450,8 @@ struct CloudDirectoryView: View {
             if !selection.insert(file.id).inserted { selection.remove(file.id) }
         } else if file.isDirectory {
             openFolder(file)
-        } else if file.isCloudVideo && playbackRequest == nil {
-            if nextPage != nil && CloudMediaFilename.hasVersionSuffix(file.name) {
-                playbackRequest = file
-            } else {
-                onPlay(model.playback(for: file, among: files))
-            }
+        } else if file.isCloudVideo {
+            onPlay(model.playback(for: file, among: files, inFolder: nextPage == nil ? nil : folder.id))
         }
     }
 
@@ -509,20 +498,6 @@ struct CloudDirectoryView: View {
         preparedSelection = files.filter { selection.contains($0.id) }
         selection.removeAll()
         isSelecting = false
-    }
-
-    private func preparePlayback(_ file: DriveFile) async {
-        defer { if playbackRequest?.id == file.id { playbackRequest = nil } }
-        let siblings: [DriveFile]
-        do {
-            siblings = try await model.items(inFolder: folder.id)
-        } catch is CancellationError {
-            return
-        } catch {
-            siblings = files
-        }
-        guard !Task.isCancelled, playbackRequest?.id == file.id else { return }
-        onPlay(model.playback(for: file, among: siblings))
     }
 
     private func indexPreparedSelection() {

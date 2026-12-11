@@ -7,15 +7,20 @@ struct PlaybackVersion: Identifiable, Sendable {
 }
 
 struct CloudVideo: Identifiable, Sendable {
+    typealias VersionLookup = @MainActor @Sendable () async throws -> [PlaybackVersion]
+
     let id = UUID()
     let title: String
     let versions: [PlaybackVersion]
     let selectedVersionID: String
+    let loadOtherVersions: VersionLookup?
 
-    init(title: String, versions: [PlaybackVersion], selectedVersionID: String) {
+    init(title: String, versions: [PlaybackVersion], selectedVersionID: String,
+         loadOtherVersions: VersionLookup? = nil) {
         self.title = title
         self.versions = versions
         self.selectedVersionID = selectedVersionID
+        self.loadOtherVersions = loadOtherVersions
     }
 
     init(title: String, resolve: @escaping @Sendable () async throws -> (url: URL, headers: [String: String])) {

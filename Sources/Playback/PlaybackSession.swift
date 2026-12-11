@@ -8,6 +8,10 @@ final class PlaybackSession: ObservableObject {
         case waiting, ready, rendered
     }
 
+    enum VersionStatus {
+        case ready, unchecked, checking, failed
+    }
+
     struct Report: Equatable {
         var source = PlaybackSource(profile: nil, compatibilityID: nil, range: nil)
         var route = PlaybackRoute.pending
@@ -25,7 +29,8 @@ final class PlaybackSession: ObservableObject {
     @Published private(set) var notice: String?
     @Published private(set) var selectedVersionID: String?
 
-    let versions: [PlaybackVersion]
+    @Published private(set) var versions: [PlaybackVersion]
+    @Published private(set) var versionStatus: VersionStatus
 
     private enum Change {
         case mode(PlaybackMode)
@@ -38,12 +43,14 @@ final class PlaybackSession: ObservableObject {
     }
 
     private let initialVersionID: String?
+    private let loadOtherVersions: CloudVideo.VersionLookup?
     private let log: PlaybackLog
     private let coreLog = PlaybackCoreLog()
     private var restoreLogHandler: (() -> Void)?
     private var registeredSecrets: Set<String> = []
     private var operation: Task<Void, Never>?
     private var observations: Task<Void, Never>?
+    private var versionLookupTask: Task<Void, Never>?
     @Published private var seekTask: Task<Void, Never>?
     private var generation = 0
     private var started = false
@@ -53,6 +60,8 @@ final class PlaybackSession: ObservableObject {
 
     init(video: CloudVideo, log: PlaybackLog) {
         versions = video.versions
+        loadOtherVersions = video.loadOtherVersions
+        versionStatus = video.loadOtherVersions == nil ? .ready : .unchecked
         let initialVersion = video.versions.first { $0.id == video.selectedVersionID } ?? video.versions.first
         initialVersionID = initialVersion?.id
         self.log = log
@@ -64,14 +73,14 @@ final class PlaybackSession: ObservableObject {
     }
 
     var currentMode: PlaybackMode? {
-        if let actualMode = report.route.currentMode { return actualMode }
-        if report.route == .p7UncomposedBase { return nil }
-        if report.source.profile == 8, availableModes.contains(.dolbyVision81) { return .dolbyVision81 }
-        return nil
+        report.route.currentMode
     }
 
     var qualityTitle: String {
         if report.route == .p7UncomposedBase { return "P7 基础层" }
+        if report.route == .loopback, report.source.supportsProfile81BaseLayer {
+            return report.reportedRange?.rawValue ?? "画质"
+        }
         if let currentMode { return currentMode.title }
         if report.route == .audio { return "音频" }
         if report.source.profile == 7 { return "画质" }
@@ -85,6 +94,11 @@ final class PlaybackSession: ObservableObject {
 
     var canSwitchVersion: Bool {
         versions.count > 1 && canReopen
+    }
+
+    var activeVersionID: String? {
+        guard problem == nil, report.frame == .rendered else { return nil }
+        return selectedVersionID
     }
 
     private var canReopen: Bool {
@@ -117,9 +131,11 @@ final class PlaybackSession: ObservableObject {
         lastSwitchStatus = nil
         operation?.cancel()
         observations?.cancel()
+        versionLookupTask?.cancel()
         seekTask?.cancel()
         operation = nil
         observations = nil
+        versionLookupTask = nil
         seekTask = nil
         engine?.stop()
         engine = nil
@@ -164,9 +180,32 @@ final class PlaybackSession: ObservableObject {
     }
 
     func switchVersion(to versionID: String) {
-        guard canSwitchVersion, versionID != selectedVersionID,
+        guard canSwitchVersion,
               let version = versions.first(where: { $0.id == versionID }) else { return }
+        if versionID == selectedVersionID {
+            if problem != nil { retry() }
+            return
+        }
         load(switchingTo: .version(version))
+    }
+
+    func checkOtherVersions() {
+        guard started, let loadOtherVersions, versionStatus == .unchecked || versionStatus == .failed else { return }
+        let id = generation
+        versionStatus = .checking
+        versionLookupTask = Task { [weak self] in
+            do {
+                let found = try await loadOtherVersions()
+                guard let self, isCurrent(id) else { return }
+                if found.contains(where: { $0.id == selectedVersionID }) { versions = found }
+                versionStatus = .ready
+                versionLookupTask = nil
+            } catch {
+                guard let self, isCurrent(id) else { return }
+                versionStatus = .failed
+                versionLookupTask = nil
+            }
+        }
     }
 
     private func load(switchingTo change: Change? = nil) {

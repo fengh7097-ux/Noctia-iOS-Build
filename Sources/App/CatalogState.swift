@@ -32,6 +32,7 @@ struct CatalogItem: Codable, Hashable, Identifiable, Sendable {
     let fileName: String?
     let hasArtwork: Bool
     let accountID: String?
+    let parentID: String?
 
     var id: String {
         if let accountID {
@@ -41,7 +42,8 @@ struct CatalogItem: Codable, Hashable, Identifiable, Sendable {
     }
 
     init(source: CatalogSource, remoteID: String, title: String, kind: CatalogKind,
-         year: Int? = nil, fileName: String? = nil, hasArtwork: Bool = false, accountID: String? = nil) {
+         year: Int? = nil, fileName: String? = nil, hasArtwork: Bool = false,
+         accountID: String? = nil, parentID: String? = nil) {
         self.source = source
         self.remoteID = remoteID
         self.title = title
@@ -50,6 +52,7 @@ struct CatalogItem: Codable, Hashable, Identifiable, Sendable {
         self.fileName = fileName
         self.hasArtwork = hasArtwork
         self.accountID = accountID
+        self.parentID = parentID
     }
 }
 

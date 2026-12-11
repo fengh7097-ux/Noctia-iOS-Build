@@ -84,7 +84,7 @@ struct NoctiaApp: App {
 
     private var fileSources: some View {
         FileSourcesView(model: sources, catalog: catalog, servers: servers,
-                        onLibrarySelected: { select(.home) }, onPlay: { video = $0 })
+                        onLibrarySelected: { select(.home) }, onPlay: present)
             .toolbar(.hidden, for: .tabBar)
     }
 
@@ -116,6 +116,7 @@ struct NoctiaApp: App {
     }
 
     private func select(_ destination: NoctiaTab) {
+        if destination != tab { cancelPlaybackRequest() }
         bottomCollapsed = false
         tab = destination
     }
@@ -126,7 +127,7 @@ struct NoctiaApp: App {
             try checkCloudAccount(for: entry)
             let files = try await sources.items(inFolder: entry.remoteID)
             try checkCloudAccount(for: entry)
-            return sources.catalogItems(from: files)
+            return sources.catalogItems(from: files, parentID: entry.remoteID)
         case .emby:
             return try await servers.children(of: entry)
         }
@@ -146,7 +147,7 @@ struct NoctiaApp: App {
                     sources.browseFolder(id: entry.remoteID, title: entry.title)
                     select(.sources)
                 } else {
-                    video = sources.playback(for: entry)
+                    present(sources.playback(for: entry))
                 }
             } catch {
                 playbackError = error.localizedDescription
@@ -154,7 +155,7 @@ struct NoctiaApp: App {
         case .emby:
             guard !entry.kind.isContainer else { return }
             playbackRequest = Task {
-                defer { playbackRequest = nil }
+                defer { if !Task.isCancelled { playbackRequest = nil } }
                 do {
                     let selection = try await servers.playback(for: entry)
                     try Task.checkCancellation()
@@ -162,10 +163,20 @@ struct NoctiaApp: App {
                 } catch is CancellationError {
                     return
                 } catch {
-                    playbackError = error.localizedDescription
+                    if !Task.isCancelled { playbackError = error.localizedDescription }
                 }
             }
         }
+    }
+
+    private func present(_ selection: CloudVideo) {
+        cancelPlaybackRequest()
+        video = selection
+    }
+
+    private func cancelPlaybackRequest() {
+        playbackRequest?.cancel()
+        playbackRequest = nil
     }
 
     private func checkCloudAccount(for entry: CatalogItem) throws {

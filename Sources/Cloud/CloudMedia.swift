@@ -61,9 +61,40 @@ struct CloudMediaGroup: Codable, Sendable {
 }
 
 enum CloudMediaFilename {
-    private static let resolutionSuffix = try? NSRegularExpression(
-        pattern: #"(?i)(?:[ ._-]+(4320p|8k|2160p|4k|1440p|1080p|720p|576p|480p)|[ ._-]*(?:\[(4320p|8k|2160p|4k|1440p|1080p|720p|576p|480p)\]|\((4320p|8k|2160p|4k|1440p|1080p|720p|576p|480p)\)|（(4320p|8k|2160p|4k|1440p|1080p|720p|576p|480p)）|【(4320p|8k|2160p|4k|1440p|1080p|720p|576p|480p)】))(?![\s\S])"#
-    )
+    private enum Range: Int, Hashable {
+        case hdr10, hdr10Plus, dolby, dolbyP5
+
+        var label: String {
+            switch self {
+            case .hdr10: "HDR10"
+            case .hdr10Plus: "HDR10+"
+            case .dolby: "杜比视界"
+            case .dolbyP5: "杜比 P5"
+            }
+        }
+    }
+
+    private struct Quality: Hashable {
+        var pixels: Int?
+        var range: Range?
+
+        var label: String {
+            let resolution: String? = switch pixels {
+            case 4320?: "8K"
+            case 2160?: "4K"
+            case let value?: "\(value)P"
+            case nil: nil
+            }
+            return [resolution, range?.label].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    private static let suffix = {
+        let word = #"4320p|8k|2160p|4k|1440p|1080p|720p|576p|480p|hdr10\+?|(?:dolby[ ._-]+vision|dv)(?:[ ._-]*p5)?"#
+        return try? NSRegularExpression(
+            pattern: #"(?i)(?:[ ._-]+(\#(word))|[ ._-]*\[(\#(word))\]|[ ._-]*\((\#(word))\)|[ ._-]*（(\#(word))）|[ ._-]*【(\#(word))】)\z"#
+        )
+    }()
 
     static func title(for fileName: String) -> String {
         let stem = (fileName as NSString).deletingPathExtension
@@ -75,25 +106,24 @@ enum CloudMediaFilename {
     }
 
     static func versionGroups(in files: [DriveFile]) -> [String: CloudMediaGroup] {
-        var byTitle: [String: [(title: String, pixels: Int, version: CloudMediaVersion)]] = [:]
+        var byTitle: [String: [(title: String, quality: Quality, version: CloudMediaVersion)]] = [:]
         for file in files where file.isCloudVideo {
-            guard let suffix = splitVersion(file.name) else { continue }
-            let key = suffix.title.precomposedStringWithCanonicalMapping
+            guard let parsed = splitVersion(file.name) else { continue }
+            let key = parsed.title.precomposedStringWithCanonicalMapping
                 .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
-            let label: String
-            switch suffix.pixels {
-            case 4320: label = "8K"
-            case 2160: label = "4K"
-            default: label = "\(suffix.pixels)P"
-            }
-            let version = CloudMediaVersion(id: file.id, fileName: file.name, resolution: label)
-            byTitle[key, default: []].append((suffix.title, suffix.pixels, version))
+            let version = CloudMediaVersion(id: file.id, fileName: file.name, resolution: parsed.quality.label)
+            byTitle[key, default: []].append((parsed.title, parsed.quality, version))
         }
 
         var result: [String: CloudMediaGroup] = [:]
         for candidates in byTitle.values {
-            guard candidates.count > 1, Set(candidates.map(\.pixels)).count == candidates.count else { continue }
-            let sorted = candidates.sorted { $0.pixels > $1.pixels }
+            guard candidates.count > 1, Set(candidates.map(\.quality)).count == candidates.count else { continue }
+            let sorted = candidates.sorted {
+                let left = $0.quality
+                let right = $1.quality
+                if left.pixels != right.pixels { return (left.pixels ?? 0) > (right.pixels ?? 0) }
+                return (left.range?.rawValue ?? -1) > (right.range?.rawValue ?? -1)
+            }
             guard let preferred = sorted.first else { continue }
             let group = CloudMediaGroup(title: preferred.title, versions: sorted.map(\.version))
             for version in group.versions {
@@ -103,23 +133,44 @@ enum CloudMediaFilename {
         return result
     }
 
-    private static func splitVersion(_ fileName: String) -> (title: String, pixels: Int)? {
-        let stem = title(for: fileName)
-        guard let match = resolutionSuffix?.firstMatch(in: stem, range: NSRange(stem.startIndex..., in: stem)),
-              let suffixRange = Range(match.range, in: stem) else { return nil }
-        let title = stem[..<suffixRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
-        for group in 1..<match.numberOfRanges {
-            guard let range = Range(match.range(at: group), in: stem) else { continue }
-            switch stem[range].lowercased() {
-            case "8k": return (title, 4320)
-            case "4k": return (title, 2160)
-            case let resolution:
-                guard let pixels = Int(resolution.dropLast()) else { return nil }
-                return (title, pixels)
+    private static func splitVersion(_ fileName: String) -> (title: String, quality: Quality)? {
+        var stem = title(for: fileName)
+        var quality = Quality()
+        for _ in 0..<2 {
+            guard let match = suffix?.firstMatch(in: stem, range: NSRange(stem.startIndex..., in: stem)),
+                  let tail = Swift.Range(match.range, in: stem) else { break }
+            let capture = (1..<match.numberOfRanges).compactMap { Swift.Range(match.range(at: $0), in: stem) }.first
+            guard let capture else { break }
+            let token = stem[capture].lowercased().filter { $0.isLetter || $0.isNumber || $0 == "+" }
+            if let pixels = resolution(token) {
+                guard quality.pixels == nil else { return nil }
+                quality.pixels = pixels
+            } else if let range = colorRange(token) {
+                guard quality.range == nil else { return nil }
+                quality.range = range
             }
+            stem = stem[..<tail.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return nil
+        guard !stem.isEmpty, quality.pixels != nil || quality.range != nil else { return nil }
+        return (stem, quality)
+    }
+
+    private static func resolution(_ token: String) -> Int? {
+        switch token {
+        case "8k": 4320
+        case "4k": 2160
+        default: token.hasSuffix("p") ? Int(token.dropLast()) : nil
+        }
+    }
+
+    private static func colorRange(_ token: String) -> Range? {
+        switch token {
+        case "hdr10": .hdr10
+        case "hdr10+": .hdr10Plus
+        case "dv", "dolbyvision": .dolby
+        case "dvp5", "dolbyvisionp5": .dolbyP5
+        default: nil
+        }
     }
 }
 
