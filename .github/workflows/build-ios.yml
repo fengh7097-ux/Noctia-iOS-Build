@@ -1,0 +1,49 @@
+name: Noctia iOS
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: noctia-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  device:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test cloud protocol, playback decisions, and packaging
+        run: |
+          swift test
+          swiftc Sources/Playback/PlaybackRoute.swift Tests/Playback/PlaybackRouteTests.swift -o "$RUNNER_TEMP/noctia-playback-tests"
+          "$RUNNER_TEMP/noctia-playback-tests"
+          swiftc Sources/App/CatalogState.swift Tests/App/CatalogStateTests.swift -o "$RUNNER_TEMP/noctia-catalog-tests"
+          "$RUNNER_TEMP/noctia-catalog-tests"
+          swiftc Sources/App/EmbyEndpoint.swift Tests/App/EmbyEndpointTests.swift -o "$RUNNER_TEMP/noctia-emby-endpoint-tests"
+          "$RUNNER_TEMP/noctia-emby-endpoint-tests"
+          python3 -m unittest discover -s Tests -p test_package_ipa.py -v
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build and package unsigned iPhone application
+        run: bash Scripts/build_ios.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Noctia-iOS-unsigned
+          path: Artifacts/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: Noctia-iOS-build-log
+          path: Build/device-build.log
+          if-no-files-found: ignore

@@ -1,0 +1,58 @@
+name: Noctia
+options:
+  developmentLanguage: zh-Hans
+  deploymentTarget:
+    iOS: '18.0'
+packages:
+  NoctiaCore:
+    path: .
+  AetherEngine:
+    url: https://github.com/fengh7097-ux/AetherEngine.git
+    revision: c923f2f5ee2e4676bf9d3e12b35975d26f47d681
+targets:
+  Noctia:
+    type: application
+    platform: iOS
+    sources:
+      - Sources/App
+      - Sources/Cloud
+      - Sources/Home
+      - Sources/Playback
+      - path: Resources
+        buildPhase: resources
+    dependencies:
+      - package: NoctiaCore
+        product: NoctiaCore
+      - package: AetherEngine
+        product: AetherEngine
+        embed: true
+    info:
+      path: Build/Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Noctia
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSLocalNetworkUsageDescription: 用于连接你在文件源中添加的局域网媒体服务器。
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            "127.0.0.1":
+              NSExceptionAllowsInsecureHTTPLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.fengh7097.Noctia
+        TARGETED_DEVICE_FAMILY: '1'
+        MARKETING_VERSION: '0.2.0'
+        CURRENT_PROJECT_VERSION: '2'
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: '5.0'
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+    scheme:
+      gatherCoverageData: false

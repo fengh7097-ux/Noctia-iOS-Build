@@ -1,0 +1,8 @@
+/.build/
+/Build/
+/Artifacts/
+/Noctia.xcodeproj/
+.DS_Store
+__pycache__/
+*.xcuserstate
+xcuserdata/

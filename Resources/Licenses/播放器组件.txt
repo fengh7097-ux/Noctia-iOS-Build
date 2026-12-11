@@ -1,0 +1,13 @@
+Noctia iOS 试播版使用以下组件。
+
+AetherEngine
+Copyright (C) 2026 Vincent Herbst
+GNU LGPL v3，附 App Store / DRM Exception。完整文本见 AetherEngine-LGPL.txt。
+对应源码：https://github.com/fengh7097-ux/AetherEngine/tree/c923f2f5ee2e4676bf9d3e12b35975d26f47d681
+
+AetherEngine 的播放依赖
+FFmpegBuild（含 FFmpeg 与附带库）：https://github.com/superuser404notfound/FFmpegBuild
+LibDovi：https://github.com/superuser404notfound/LibDovi
+构建输出中的 Package.resolved 记录具体依赖版本及提交。
+
+光鸭云盘接入根据 DVProbe 的 MIT 代码编写，许可见 DVProbe-Guangya.txt。
